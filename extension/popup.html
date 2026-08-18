@@ -1,0 +1,49 @@
+<!doctype html>
+<meta charset="utf-8" />
+<style>
+  :root{
+    --line:#E8E8E2; --soft:#F1F1EC; --sunk:#F5F5F1; --tint:#FDF6EA;
+    --muted:#71716A; --faint:#A3A39B;
+    --accent:#B9701A; --fill:#E8A33D; --ok:#15795A; --ok-fill:#3FAE86; --fail:#B3261E;
+    --ease:cubic-bezier(.22,.61,.36,1);
+  }
+  body {
+    width: 282px; margin: 0; padding: 16px;
+    background: #FFF; color: #171714;
+    font-family: "Space Grotesk", system-ui, -apple-system, sans-serif;
+    font-size: 13px; line-height: 1.5; -webkit-font-smoothing: antialiased;
+  }
+  h1 { font-size: 15px; font-weight: 700; margin: 0 0 14px; letter-spacing: -.01em; }
+  h1 span { color: var(--accent); }
+  .card { background: var(--sunk); border: 1px solid var(--line); border-radius: 11px; padding: 4px 13px; margin-bottom: 12px; }
+  .stat { display: flex; align-items: center; gap: 9px; padding: 10px 0; }
+  .stat + .stat { border-top: 1px solid var(--line); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: #C9C9C1; flex: none; }
+  .up .dot { background: var(--ok-fill); } .down .dot { background: var(--fail); }
+  .up #msg { color: var(--ok); } .down #msg { color: var(--fail); }
+  #jobs { color: var(--muted); font-family: "JetBrains Mono", ui-monospace, Menlo, monospace; font-size: 11.5px; }
+  button {
+    width: 100%; margin-top: 8px; padding: 11px; cursor: pointer;
+    background: #FFF; border: 1px solid var(--line); border-radius: 10px;
+    color: #171714; font: inherit; font-size: 13px; font-weight: 500;
+    transition: all .16s var(--ease);
+  }
+  button:hover { border-color: #F6D9A8; background: var(--tint); color: var(--accent); }
+  button:focus-visible { outline: 2px solid var(--fill); outline-offset: 2px; }
+  button.primary { background: var(--fill); border-color: #DE9422; color: #2A1B06; font-weight: 600; }
+  button.primary:hover { background: #EFAE4E; color: #2A1B06; }
+  .hint { color: var(--muted); font-size: 12px; line-height: 1.6; margin: 12px 0 0; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important } }
+</style>
+
+<h1>Upsurge <span>Grab</span></h1>
+<div class="card">
+  <div class="stat" id="stat"><span class="dot"></span><span id="msg">Checking the daemon…</span></div>
+  <div class="stat"><span class="dot" style="background:var(--fill)"></span><span id="jobs">—</span></div>
+</div>
+
+<button class="primary" id="dash">Open the queue</button>
+<button id="show">Show the floating tab here</button>
+<p class="hint" id="hint"></p>
+
+<script src="popup.js"></script>

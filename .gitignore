@@ -1,0 +1,28 @@
+# python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+.pytest_cache/
+
+# transfers: finished files and the journals the resume logic writes
+downloads/
+UpsurgeGrab/
+*.grab
+*.part
+*.ytdl
+
+# daemon home — normally ~/.upsurge-grab, but GRAB_HOME can point it in here
+.upsurge-grab/
+/config.json
+/state.json
+
+# editors and OS cruft
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db

@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="color-scheme" content="light" />
+<title>Upsurge Grab</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<style>
+  :root{
+    /* paper */
+    --bg:#FAFAF8; --surface:#FFFFFF; --sunk:#F5F5F1; --tint:#FDF6EA;
+    --line:#E8E8E2; --line-soft:#F1F1EC;
+    /* ink */
+    --text:#171714; --body:#3D3D37; --muted:#71716A; --faint:#A3A39B;
+    /* signal */
+    --accent:#B9701A; --accent-fill:#E8A33D; --accent-weak:#F6D9A8;
+    --ok:#15795A; --ok-fill:#3FAE86; --fail:#B3261E;
+    --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+    --ui:"Space Grotesk",system-ui,-apple-system,sans-serif;
+    --r:12px; --r-sm:9px;
+    --lift:0 1px 2px rgba(23,23,20,.04), 0 10px 30px -18px rgba(23,23,20,.22);
+    --lift-hi:0 1px 2px rgba(23,23,20,.05), 0 18px 40px -20px rgba(23,23,20,.28);
+    --ease:cubic-bezier(.22,.61,.36,1);
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{
+    margin:0; background:var(--bg); color:var(--text);
+    font-family:var(--ui); font-size:15px; line-height:1.5;
+    -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
+  }
+  .wrap{ max-width:1080px; margin:0 auto; padding:0 24px }
+  ::selection{ background:var(--accent-weak) }
+  ::-webkit-scrollbar{ width:11px; height:11px }
+  ::-webkit-scrollbar-thumb{ background:#DDDDD6; border:3px solid var(--bg); border-radius:99px }
+  ::-webkit-scrollbar-thumb:hover{ background:#CBCBC3 }
+  :focus-visible{ outline:2px solid var(--accent); outline-offset:2px; border-radius:4px }
+
+  /* ---------- status rail ---------- */
+  .rail{
+    position:sticky; top:0; z-index:20;
+    background:rgba(250,250,248,.82); backdrop-filter:saturate(1.6) blur(12px);
+    border-bottom:1px solid var(--line);
+  }
+  .rail .wrap{ display:flex; align-items:center; gap:18px; padding-top:15px; padding-bottom:15px }
+  .mark{ font-size:15px; font-weight:700; letter-spacing:-.01em }
+  .mark span{ color:var(--accent) }
+  .rail .meta{
+    margin-left:auto; display:flex; align-items:center; gap:9px;
+    font-family:var(--mono); font-size:11.5px; color:var(--muted);
+  }
+  .rail .meta > *{ padding:5px 11px; border-radius:99px; background:var(--surface);
+                   border:1px solid var(--line); white-space:nowrap }
+  .led{ display:inline-flex; align-items:center; gap:7px }
+  .led b{ width:7px; height:7px; border-radius:50%; background:var(--faint); display:block; transition:background .2s }
+  .led.up b{ background:var(--ok-fill) }
+  .led.down b{ background:var(--fail) }
+  .led.busy b{ background:var(--accent-fill); box-shadow:0 0 0 0 rgba(232,163,61,.55); animation:pulse 1.8s var(--ease) infinite }
+  @keyframes pulse{ 70%{ box-shadow:0 0 0 7px rgba(232,163,61,0) } 100%{ box-shadow:0 0 0 0 rgba(232,163,61,0) } }
+  #dir{ max-width:34ch; overflow:hidden; text-overflow:ellipsis; direction:rtl }
+
+  /* ---------- intake ---------- */
+  .intake{ padding:38px 0 30px }
+  .intake-row{ display:flex; gap:10px }
+  input[type=url],input[type=text]{
+    flex:1; min-width:0; background:var(--surface); border:1px solid var(--line);
+    border-radius:var(--r); color:var(--text); font-family:var(--ui); font-size:15px;
+    padding:15px 17px; box-shadow:var(--lift);
+    transition:border-color .18s var(--ease), box-shadow .18s var(--ease);
+  }
+  input::placeholder{ color:var(--faint) }
+  input:focus{ outline:none; border-color:var(--accent-fill); box-shadow:var(--lift-hi), 0 0 0 4px rgba(232,163,61,.16) }
+  button{ font-family:var(--ui); cursor:pointer; transition:all .16s var(--ease) }
+  .go{
+    background:var(--accent-fill); color:#2A1B06; border:1px solid #DE9422; border-radius:var(--r);
+    padding:0 28px; font-size:14px; font-weight:600; box-shadow:var(--lift);
+  }
+  .go:hover:not(:disabled){ background:#EFAE4E; transform:translateY(-1px); box-shadow:var(--lift-hi) }
+  .go:active:not(:disabled){ transform:translateY(0); box-shadow:none }
+  .go:disabled{ opacity:.5; cursor:default }
+  .ghost{
+    background:var(--surface); border:1px solid var(--line); border-radius:var(--r);
+    color:var(--body); padding:0 20px; font-size:13.5px; font-weight:500; box-shadow:var(--lift);
+  }
+  .ghost:hover{ border-color:var(--accent-weak); color:var(--accent); background:var(--tint) }
+  .hint{ font-size:13px; color:var(--muted); margin-top:13px; min-height:19px; transition:color .2s }
+  .hint.err{ color:var(--fail) } .hint.ok{ color:var(--ok) }
+
+  /* ---------- format table ---------- */
+  .formats{
+    margin-top:20px; background:var(--surface); border:1px solid var(--line);
+    border-radius:var(--r); box-shadow:var(--lift); overflow:hidden; display:none;
+  }
+  .formats.on{ display:block; animation:rise .24s var(--ease) both }
+  @keyframes rise{ from{ opacity:0; transform:translateY(-5px) } }
+  .fhead{
+    padding:14px 18px; border-bottom:1px solid var(--line-soft); background:var(--sunk);
+    display:flex; justify-content:space-between; align-items:center; gap:14px; font-size:14px; font-weight:600;
+  }
+  .fhead .t{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  .fhead .ghost{ padding:6px 13px; font-size:12px; box-shadow:none; flex:none }
+  .frow{
+    display:grid; grid-template-columns:112px 1fr 78px 92px 96px;
+    align-items:center; gap:14px; width:100%; text-align:left;
+    padding:13px 18px; background:none; border:0; border-top:1px solid var(--line-soft);
+    color:var(--body); font-family:var(--mono); font-size:12px;
+  }
+  .frow:first-of-type{ border-top:0 }
+  .frow:hover{ background:var(--tint) }
+  .frow:hover .q{ color:var(--accent) }
+  .q{ font-size:14.5px; font-weight:600; font-family:var(--ui); color:var(--text); transition:color .15s }
+  .codec{ color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  .num{ text-align:right; color:var(--muted); font-variant-numeric:tabular-nums }
+  .pull{
+    text-align:right; color:var(--faint); font-family:var(--ui); font-size:12.5px; font-weight:600;
+    opacity:0; transform:translateX(-4px); transition:all .16s var(--ease);
+  }
+  .frow:hover .pull, .frow:focus-visible .pull{ color:var(--accent); opacity:1; transform:none }
+
+  /* ---------- queue ---------- */
+  .queue{ padding-bottom:64px }
+  .qhead{ display:flex; align-items:center; gap:13px; padding-bottom:14px }
+  .qhead h2{ font-size:12px; letter-spacing:.14em; text-transform:uppercase; margin:0; font-weight:600; color:var(--muted) }
+  .qhead .c{ font-family:var(--mono); font-size:11.5px; color:var(--faint) }
+  .qhead .ghost{ margin-left:auto; padding:7px 14px; font-size:12.5px }
+
+  .job{
+    background:var(--surface); border:1px solid var(--line); border-radius:var(--r);
+    padding:17px 19px 15px; margin-bottom:11px; box-shadow:var(--lift);
+    transition:box-shadow .2s var(--ease), border-color .2s var(--ease);
+  }
+  .job:hover{ box-shadow:var(--lift-hi) }
+  .job.error{ border-color:#F0CFCB }
+  .jtop{ display:flex; align-items:center; gap:14px }
+  .jname{ font-size:15px; font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1 }
+  .jpct{ font-family:var(--mono); font-size:15px; font-weight:600; color:var(--accent); font-variant-numeric:tabular-nums }
+  .job.done .jpct{ color:var(--ok) } .job.error .jpct{ color:var(--fail) }
+  .job.paused .jpct,.job.queued .jpct{ color:var(--faint) }
+  .jspeed{ font-family:var(--mono); font-size:12px; color:var(--muted); text-align:right; font-variant-numeric:tabular-nums }
+
+  /* SIGNATURE — one lane per live connection */
+  .lanes{ display:flex; gap:4px; margin:13px 0 10px; height:10px }
+  .lane{ flex:1; background:var(--sunk); border-radius:99px; overflow:hidden }
+  .lane i{
+    display:block; height:100%; width:0; min-width:0; border-radius:99px;
+    background:linear-gradient(90deg,#EFB358,var(--accent-fill));
+    transition:width .35s linear;
+  }
+  .job.running .lane i{ background-image:linear-gradient(90deg,#EFB358,var(--accent-fill),#EFB358);
+                        background-size:200% 100%; animation:flow 2.2s linear infinite }
+  @keyframes flow{ to{ background-position:-200% 0 } }
+  .job.done .lane i{ background:var(--ok-fill) }
+  .job.paused .lane i{ background:#C9C9C1 }
+  .job.error .lane i{ background:var(--fail) }
+
+  .jfoot{ display:flex; align-items:center; gap:16px; font-family:var(--mono); font-size:11.5px; color:var(--muted) }
+  .jfoot .sp{ margin-left:auto; display:flex; gap:7px }
+  .act{
+    background:none; border:1px solid var(--line); border-radius:99px; color:var(--muted);
+    padding:5px 13px; font-size:12px; font-family:var(--ui); font-weight:500;
+  }
+  .act:hover{ border-color:var(--accent-weak); color:var(--accent); background:var(--tint) }
+  .act.danger:hover{ border-color:#F0CFCB; color:var(--fail); background:#FDF2F1 }
+  .jerr{
+    color:var(--fail); background:#FDF2F1; border:1px solid #F7E0DD; border-radius:var(--r-sm);
+    font-family:var(--mono); font-size:11.5px; line-height:1.65; margin-top:11px; padding:9px 12px;
+    word-break:break-word;
+  }
+
+  .empty{
+    background:var(--surface); border:1px dashed #DEDED7; border-radius:var(--r);
+    padding:56px 24px; text-align:center; color:var(--muted); font-size:14px; line-height:1.9;
+  }
+  .empty b{ color:var(--text); font-weight:600 }
+
+  @media (max-width:720px){
+    .wrap{ padding:0 16px }
+    .rail .wrap{ flex-wrap:wrap; gap:10px }
+    .rail .meta{ margin-left:0; width:100%; flex-wrap:wrap }
+    #dir{ max-width:100% }
+    .intake{ padding:26px 0 22px }
+    .intake-row{ flex-wrap:wrap }
+    .intake-row input{ flex:1 0 100% }
+    .go,.ghost{ padding:13px 20px; flex:1 }
+    .frow{ grid-template-columns:76px 1fr 78px; gap:10px }
+    .frow .num:first-of-type,.pull{ display:none }
+    .jspeed{ display:none }
+  }
+  @media (prefers-reduced-motion:reduce){
+    *{ animation:none !important; transition:none !important }
+  }
+</style>
+</head>
+<body>
+
+<header class="rail">
+  <div class="wrap">
+    <div class="mark">Upsurge <span>Grab</span></div>
+    <div class="meta">
+      <span class="led" id="led"><b></b><span id="ledtxt">connecting</span></span>
+      <span id="dir">—</span>
+      <span id="agg">0 B/s</span>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="intake">
+    <div class="intake-row">
+      <input id="url" type="url" placeholder="Paste any video or file link" spellcheck="false" autofocus />
+      <button class="go" id="analyze">Analyze</button>
+      <button class="ghost" id="fastest" title="Skip the picker and take the highest quality">Best quality</button>
+    </div>
+    <div class="hint" id="hint">Reads every quality the source publishes, then pulls the one you pick over 8 parallel connections.</div>
+
+    <div class="formats" id="formats">
+      <div class="fhead"><span class="t" id="ftitle"></span><button class="ghost" id="fclose">Close</button></div>
+      <div id="frows"></div>
+    </div>
+  </section>
+
+  <section class="queue">
+    <div class="qhead">
+      <h2>Queue</h2><span class="c" id="qcount">empty</span>
+      <button class="ghost" id="clear">Clear finished</button>
+    </div>
+    <div id="jobs"></div>
+  </section>
+</main>
+
+<script>
+const API = location.origin;
+const $ = (s) => document.querySelector(s);
+let probed = null;
+
+// ------------------------------------------------ intake
+$("#analyze").addEventListener("click", () => analyze(false));
+$("#fastest").addEventListener("click", () => analyze(true));
+$("#url").addEventListener("keydown", (e) => e.key === "Enter" && analyze(false));
+$("#fclose").addEventListener("click", () => $("#formats").classList.remove("on"));
+$("#clear").addEventListener("click", async () => {
+  await fetch(API + "/jobs/clear-finished", { method: "POST" });
+  poll();
+});
+
+const params = new URLSearchParams(location.search);
+if (params.get("add")) { $("#url").value = params.get("add"); analyze(false); }
+
+async function analyze(auto) {
+  const url = $("#url").value.trim();
+  if (!url) return;
+  setHint("Reading available qualities…");
+  $("#analyze").disabled = true;
+  try {
+    const r = await fetch(API + "/probe", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+    });
+    const d = await r.json();
+    if (!r.ok) return setHint(d.detail || "That link could not be read.", "err");
+
+    if (d.kind === "playlist") {
+      await fetch(API + "/download/batch", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(d.items.map((i) => ({ url: i.url, title: i.title }))),
+      });
+      $("#url").value = "";
+      return setHint(`Queued ${d.count} videos from “${d.title}”.`, "ok");
+    }
+
+    probed = { url, kind: d.kind, title: d.title };
+    const fmts = d.formats || [];
+    if (!fmts.length) return setHint("No downloadable track was published for that link.", "err");
+    if (auto) { queue(fmts[0]); return; }
+
+    $("#ftitle").textContent = d.title;
+    $("#frows").innerHTML = fmts.map((f, i) => `
+      <button class="frow" data-i="${i}">
+        <span class="q">${esc(f.label)}</span>
+        <span class="codec">${[f.ext, f.vcodec, f.acodec].filter(Boolean).join(" · ")}</span>
+        <span class="num">${f.tbr ? f.tbr + "k" : "—"}</span>
+        <span class="num">${f.filesize ? bytes(f.filesize) : "—"}</span>
+        <span class="pull">Download</span>
+      </button>`).join("");
+    $("#frows").querySelectorAll(".frow").forEach((b) =>
+      b.addEventListener("click", () => queue(fmts[+b.dataset.i])));
+    $("#formats").classList.add("on");
+    setHint(`${fmts.length} qualities available. Pick one.`);
+  } catch {
+    setHint("The daemon stopped responding. Check the terminal running start.bat.", "err");
+  } finally {
+    $("#analyze").disabled = false;
+  }
+}
+
+async function queue(fmt) {
+  const r = await fetch(API + "/download", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      url: probed.url, kind: probed.kind, title: probed.title,
+      selector: fmt.selector === "direct" ? null : fmt.selector,
+      audio_only: fmt.type === "audio",
+    }),
+  });
+  const d = await r.json();
+  if (!r.ok) return setHint(d.detail || "Could not start that download.", "err");
+  $("#formats").classList.remove("on");
+  $("#url").value = "";
+  setHint(`Queued ${fmt.label}.`, "ok");
+  poll();
+}
+
+// ------------------------------------------------ queue
+async function poll() {
+  try {
+    const r = await fetch(API + "/jobs");
+    const d = await r.json();
+    render(d.jobs || []);
+    $("#dir").textContent = d.download_dir;
+    led("up", "connected");
+  } catch {
+    led("down", "daemon offline");
+  }
+}
+
+function render(jobs) {
+  const box = $("#jobs");
+  const live = jobs.filter((j) => j.status === "running");
+  $("#qcount").textContent = jobs.length
+    ? `${live.length} active · ${jobs.length} total` : "empty";
+  $("#agg").textContent = rate(live.reduce((s, j) => s + (j.speed || 0), 0));
+  if (live.length) led("busy", `${live.length} downloading`);
+
+  if (!jobs.length) {
+    box.innerHTML = `<div class="empty">Nothing queued yet.<br/>
+      Paste a link above, or hit <b>Grab</b> on any page with the extension installed.</div>`;
+    return;
+  }
+
+  box.innerHTML = jobs.map((j) => {
+    const lanes = (j.chunks?.length ? j.chunks : Array(8).fill({ size: 1, pos: 0 }))
+      .map((c) => `<span class="lane"><i style="width:${
+        Math.min(100, c.size ? (c.pos / c.size) * 100 : 0).toFixed(1)}%"></i></span>`).join("");
+    const facts = [
+      j.total ? `${bytes(j.done)} / ${bytes(j.total)}` : bytes(j.done),
+      j.status === "running" && j.eta ? `${clock(j.eta)} left` : null,
+      j.phase || null,
+      j.status !== "running" ? j.status : `${(j.chunks?.length || 8)} connections`,
+    ].filter(Boolean);
+
+    return `<article class="job ${j.status}">
+      <div class="jtop">
+        <span class="jname" title="${esc(j.filename || j.title)}">${esc(j.filename || j.title)}</span>
+        <span class="jspeed">${j.status === "running" ? rate(j.speed) : ""}</span>
+        <span class="jpct">${j.status === "done" ? "100" : j.percent.toFixed(0)}%</span>
+      </div>
+      <div class="lanes">${lanes}</div>
+      <div class="jfoot">
+        <span>${facts.join("  ·  ")}</span>
+        <span class="sp">
+          ${j.status === "running" ? `<button class="act" data-a="pause" data-id="${j.id}">Pause</button>` : ""}
+          ${j.status === "paused" || j.status === "error" ? `<button class="act" data-a="resume" data-id="${j.id}">Resume</button>` : ""}
+          ${j.status === "done" ? `<button class="act" data-a="reveal" data-p="${esc(j.path || "")}">Show in folder</button>` : ""}
+          <button class="act danger" data-a="remove" data-id="${j.id}">Remove</button>
+        </span>
+      </div>
+      ${j.error ? `<div class="jerr">${esc(j.error)}</div>` : ""}
+    </article>`;
+  }).join("");
+
+  box.querySelectorAll("[data-a]").forEach((b) => b.addEventListener("click", async () => {
+    if (b.dataset.a === "reveal") {
+      await fetch(API + "/reveal", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: b.dataset.p }) });
+    } else {
+      await fetch(`${API}/jobs/${b.dataset.id}/${b.dataset.a}`, { method: "POST" });
+    }
+    poll();
+  }));
+}
+
+// ------------------------------------------------ helpers
+function led(cls, txt) { $("#led").className = "led " + cls; $("#ledtxt").textContent = txt; }
+function setHint(t, cls) { const h = $("#hint"); h.textContent = t; h.className = "hint " + (cls || ""); }
+function bytes(n) { const u = ["B","KB","MB","GB","TB"]; let i = 0; n = n || 0;
+  while (n >= 1024 && i < 4) { n /= 1024; i++; } return n.toFixed(i ? 1 : 0) + " " + u[i]; }
+function rate(n) { return n > 1 ? bytes(n) + "/s" : "—"; }
+function clock(s) { s = Math.max(0, s | 0);
+  const h = s / 3600 | 0, m = (s % 3600) / 60 | 0, x = s % 60;
+  return h ? `${h}h ${m}m` : m ? `${m}m ${String(x).padStart(2,"0")}s` : `${x}s`; }
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, (c) =>
+  ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c])); }
+
+poll(); setInterval(poll, 500);
+</script>
+</body>
+</html>
