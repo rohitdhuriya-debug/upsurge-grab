@@ -70,7 +70,23 @@ def _is_local(request: Request) -> bool:
     return config.is_loopback(request.client.host if request.client else None)
 
 
+def _host_is_local(request: Request) -> bool:
+    """Whether the client believes it is talking to this machine.
+
+    DNS rebinding gives an attacker's page a loopback peer, but it cannot
+    rewrite the Host header the browser sends — that still says evil.com.
+    """
+    host = request.headers.get("host", "")
+    name = host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+    return config.is_loopback(name.strip("[]") or None)
+
+
 def _authorized(request: Request) -> bool:
+    # /pair exists so the extension can learn the token over loopback; making it
+    # present that token first is a deadlock. Its guard is locality, not secrecy.
+    if request.url.path == "/pair" and _is_local(request) and _host_is_local(request):
+        return True
+
     if not config.token_required(CFG, _is_local(request)):
         return True
     return config.token_ok(CFG, _presented_token(request))

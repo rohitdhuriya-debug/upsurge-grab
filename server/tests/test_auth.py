@@ -657,3 +657,28 @@ def test_the_same_change_is_allowed_from_this_machine(local, tmp_path):
 def test_harmless_settings_still_travel(remote):
     assert remote.post("/config", json={"connections": 4},
                        headers=AUTH).status_code == 200
+
+
+# ---------------------------------------------------- the extension's bootstrap
+
+def test_pair_answers_the_extension_even_when_the_token_is_required(local):
+    """/pair is where the extension learns the token. Demanding that token
+    first is a deadlock, and its real guard was always locality."""
+    config.CFG["require_token"] = True
+    r = local.get("/pair", headers={"Host": "127.0.0.1:8899"})
+    assert r.status_code == 200
+    assert r.json()["token"] == TOKEN
+
+
+@pytest.mark.parametrize("host", ["evil.com", "attacker.example:8899", "grab.evil.com"])
+def test_a_rebound_page_cannot_read_the_token_off_pair(local, host):
+    """DNS rebinding hands an attacker's page a loopback peer, so the peer alone
+    cannot be trusted. The Host header it cannot forge is what gives it away."""
+    config.CFG["require_token"] = True
+    assert local.get("/pair", headers={"Host": host}).status_code == 401
+
+
+def test_pair_still_refuses_a_remote_caller_holding_the_token(remote):
+    config.CFG["require_token"] = True
+    r = remote.get("/pair", headers={"X-Grab-Token": TOKEN, "Host": "127.0.0.1:8899"})
+    assert r.status_code == 403
