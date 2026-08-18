@@ -33,6 +33,22 @@
   button.primary { background: var(--fill); border-color: #DE9422; color: #2A1B06; font-weight: 600; }
   button.primary:hover { background: #EFAE4E; color: #2A1B06; }
   .hint { color: var(--muted); font-size: 12px; line-height: 1.6; margin: 12px 0 0; }
+  .conn { background: #FFF; border: 1px solid var(--line); border-radius: 11px; padding: 12px 13px; margin-top: 14px; }
+  .conn h2 { font-size: 10.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase;
+             color: var(--faint); margin: 0 0 10px; }
+  .field + .field { margin-top: 9px; }
+  .field span { display: block; font-size: 11.5px; color: var(--muted); margin-bottom: 4px; }
+  .field input {
+    width: 100%; box-sizing: border-box; padding: 9px 10px;
+    background: #FFF; border: 1px solid var(--line); border-radius: 10px;
+    color: #171714; font: inherit; font-size: 12.5px;
+    transition: border-color .16s var(--ease), box-shadow .16s var(--ease);
+  }
+  .field input::placeholder { color: var(--faint); }
+  .field input:focus { outline: none; border-color: var(--fill); box-shadow: 0 0 0 3px rgba(232,163,61,.16); }
+  #saved { margin: 8px 0 0; font-size: 11.5px; color: var(--muted); }
+  #saved:empty { display: none; }
+  #saved.good { color: var(--ok); } #saved.bad { color: var(--fail); }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important } }
 </style>
 
@@ -45,5 +61,20 @@
 <button class="primary" id="dash">Open the queue</button>
 <button id="show">Show the floating tab here</button>
 <p class="hint" id="hint"></p>
+
+<div class="conn">
+  <h2>Connection</h2>
+  <label class="field">
+    <span>Daemon address</span>
+    <input id="base" type="text" spellcheck="false" autocomplete="off" placeholder="http://127.0.0.1:8899" />
+  </label>
+  <label class="field">
+    <!-- masked: this token is the whole key to the daemon -->
+    <span>Token</span>
+    <input id="token" type="password" spellcheck="false" autocomplete="off" placeholder="paired automatically on this Mac" />
+  </label>
+  <button id="save">Save and reconnect</button>
+  <p id="saved"></p>
+</div>
 
 <script src="popup.js"></script>

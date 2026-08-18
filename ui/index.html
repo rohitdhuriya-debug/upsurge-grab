@@ -26,6 +26,7 @@
     --ease:cubic-bezier(.22,.61,.36,1);
   }
   *{box-sizing:border-box}
+  [hidden]{ display:none !important }   /* beats the display rules set below */
   html{-webkit-text-size-adjust:100%}
   body{
     margin:0; background:var(--bg); color:var(--text);
@@ -62,10 +63,45 @@
   @keyframes pulse{ 70%{ box-shadow:0 0 0 7px rgba(232,163,61,0) } 100%{ box-shadow:0 0 0 0 rgba(232,163,61,0) } }
   #dir{ max-width:34ch; overflow:hidden; text-overflow:ellipsis; direction:rtl }
 
+  /* ---------- auth ---------- */
+  /* the rail chips are spans, so buttons have to be told to look like one */
+  .rail .meta button{ font-family:var(--mono); font-size:11.5px; color:var(--muted); line-height:1.5 }
+  .rail .meta .lock{ display:inline-flex; align-items:center; gap:6px;
+                     background:var(--tint); border-color:var(--accent-weak); color:var(--accent) }
+  .rail .meta .lock:hover{ background:#FBEFDA }
+  .rail .meta .lock svg{ flex:none; margin-top:-1px }
+  .rail .meta .forget:hover{ border-color:#F0CFCB; color:var(--fail); background:#FDF2F1 }
+
+  .gate{ display:flex; justify-content:center; padding:76px 24px 96px }
+  .gate-card{
+    width:100%; max-width:430px; background:var(--surface); border:1px solid var(--line);
+    border-radius:var(--r); box-shadow:var(--lift); padding:28px 28px 24px;
+    animation:rise .24s var(--ease) both;
+  }
+  .gate-badge{
+    width:36px; height:36px; border-radius:50%; background:var(--tint);
+    border:1px solid var(--accent-weak); color:var(--accent);
+    display:flex; align-items:center; justify-content:center; margin-bottom:15px;
+  }
+  .gate h1{ margin:0 0 7px; font-size:19px; font-weight:600; letter-spacing:-.01em }
+  .gate p{ margin:0 0 18px; font-size:13.5px; color:var(--muted); line-height:1.65 }
+  .gate code{ font-family:var(--mono); font-size:12px; color:var(--body);
+              background:var(--sunk); border:1px solid var(--line-soft); border-radius:5px; padding:1px 5px }
+  .gate-row{ display:flex; gap:9px }
+  .gate-row input{ font-family:var(--mono); font-size:13px; padding:14px 15px; letter-spacing:.02em }
+  .gate-row .go{ flex:none; padding:0 20px }
+  .gate .hint{ margin-top:11px }
+  .linkish{
+    background:none; border:0; padding:0; margin-top:15px; color:var(--faint);
+    font-family:var(--ui); font-size:12.5px; font-weight:500;
+    text-decoration:underline; text-underline-offset:3px; text-decoration-color:#DEDED7;
+  }
+  .linkish:hover{ color:var(--fail); text-decoration-color:currentColor }
+
   /* ---------- intake ---------- */
   .intake{ padding:38px 0 30px }
   .intake-row{ display:flex; gap:10px }
-  input[type=url],input[type=text]{
+  input[type=url],input[type=text],input[type=password]{
     flex:1; min-width:0; background:var(--surface); border:1px solid var(--line);
     border-radius:var(--r); color:var(--text); font-family:var(--ui); font-size:15px;
     padding:15px 17px; box-shadow:var(--lift);
@@ -188,6 +224,10 @@
     .frow{ grid-template-columns:76px 1fr 78px; gap:10px }
     .frow .num:first-of-type,.pull{ display:none }
     .jspeed{ display:none }
+    .gate{ padding:44px 16px 72px }
+    .gate-row{ flex-wrap:wrap }
+    .gate-row input{ flex:1 0 100% }
+    .gate-row .go{ flex:1; padding:13px 20px }
   }
   @media (prefers-reduced-motion:reduce){
     *{ animation:none !important; transition:none !important }
@@ -201,13 +241,21 @@
     <div class="mark">Upsurge <span>Grab</span></div>
     <div class="meta">
       <span class="led" id="led"><b></b><span id="ledtxt">connecting</span></span>
+      <button class="lock" id="lock" hidden
+              title="Signed in with the daemon token — a local session needs none">
+        <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor"
+             stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="4" y="10.5" width="16" height="10.5" rx="2.5"/><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5"/>
+        </svg>token
+      </button>
+      <button class="forget" id="forget" hidden>Forget this device</button>
       <span id="dir">—</span>
       <span id="agg">0 B/s</span>
     </div>
   </div>
 </header>
 
-<main class="wrap">
+<main class="wrap" id="app">
   <section class="intake">
     <div class="intake-row">
       <input id="url" type="url" placeholder="Paste any video or file link" spellcheck="false" autofocus />
@@ -231,10 +279,150 @@
   </section>
 </main>
 
+<section class="gate" id="gate" hidden>
+  <form class="gate-card" id="gateform" autocomplete="off">
+    <div class="gate-badge">
+      <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor"
+           stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="4" y="10.5" width="16" height="10.5" rx="2.5"/><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5"/>
+      </svg>
+    </div>
+    <h1>This grabber is locked</h1>
+    <p>Paste the daemon token to use it from here. It is printed in the terminal
+       running the daemon, and stored as <code>token</code> in its config.json.</p>
+    <div class="gate-row">
+      <input id="tok" type="password" placeholder="Daemon token" spellcheck="false"
+             autocomplete="off" autocapitalize="off" aria-label="Daemon token" />
+      <button class="go" id="unlock" type="submit">Unlock</button>
+    </div>
+    <div class="hint" id="gatehint"></div>
+    <button class="linkish" id="forgetsaved" type="button" hidden>Forget this device</button>
+  </form>
+</section>
+
 <script>
 const API = location.origin;
 const $ = (s) => document.querySelector(s);
-let probed = null;
+const TOKEN_KEY = "grab.token";
+let probed = null, timer = null, pending = null;
+let TOKEN = "", LOCAL = true;
+
+// ------------------------------------------------ token
+// localStorage throws in some privacy modes; a dashboard that cannot remember
+// the token should still work for the length of this one visit.
+function stored() { try { return localStorage.getItem(TOKEN_KEY) || ""; } catch { return ""; } }
+function store(v) {
+  try { v ? localStorage.setItem(TOKEN_KEY, v) : localStorage.removeItem(TOKEN_KEY); } catch {}
+}
+
+const params = new URLSearchParams(location.search);
+const urlToken = (params.get("token") || "").trim();
+TOKEN = urlToken || stored();
+if (params.has("token")) {
+  if (urlToken) store(urlToken);
+  // a token sitting in the address bar leaks into history, bookmarks, logs and
+  // Referer, so the tunnel link is spent the moment it has been read
+  params.delete("token");
+  const q = params.toString();
+  history.replaceState(null, "", location.pathname + (q ? "?" + q : "") + location.hash);
+}
+if (params.get("add")) pending = params.get("add");   // queued until we are through the gate
+
+// the only door to the daemon: the token rides on every call from here, and a
+// 401 anywhere drops the whole page to the login card instead of failing quietly
+async function api(path, opts = {}) {
+  const headers = Object.assign({}, opts.headers);
+  if (TOKEN) headers["X-Grab-Token"] = TOKEN;
+  const r = await fetch(API + path, Object.assign({}, opts, { headers }));
+  if (r.status === 401) {
+    lockOut("This session is no longer authorised. Enter the daemon token again.");
+    throw Object.assign(new Error("unauthorised"), { auth: true });
+  }
+  return r;
+}
+const post = (path, body) => api(path, {
+  method: "POST",
+  headers: body === undefined ? {} : { "Content-Type": "application/json" },
+  body: body === undefined ? undefined : JSON.stringify(body),
+});
+
+// ------------------------------------------------ gate
+// /health is public and answers in two shapes: bare liveness for a caller that
+// needs a token, full detail for one that does not. Asking once WITHOUT the
+// token is what separates "auth is off for me here" from "my token got me in",
+// which is the difference between a local session and a remote one.
+async function boot() {
+  let h;
+  try { h = await (await fetch(API + "/health", { cache: "no-store" })).json(); }
+  catch { led("down", "daemon offline"); setTimeout(boot, 2000); return; }
+
+  if (!h.auth && h.download_dir !== undefined) return enter(h, false);
+  if (TOKEN) {
+    let ok;
+    // a daemon that died between the two calls is not a bad token, so say so
+    try { ok = await verify(TOKEN); }
+    catch { led("down", "daemon offline"); setTimeout(boot, 2000); return; }
+    if (ok) return enter(ok, true);
+  }
+  lockOut(TOKEN ? "The saved token was not accepted." : "");
+}
+
+async function verify(t) {
+  const r = await fetch(API + "/health", { headers: { "X-Grab-Token": t }, cache: "no-store" });
+  const h = await r.json();
+  return h.download_dir === undefined ? null : h;   // still the bare shape = refused
+}
+
+function enter(h, authed) {
+  LOCAL = h.local !== false;          // desktop-only routes 403 from a tunnel, token or not
+  $("#gate").hidden = true;
+  $("#app").hidden = false;
+  $("#lock").hidden = !authed;
+  $("#forget").hidden = true;
+  if (h.download_dir) $("#dir").textContent = h.download_dir;
+  led("up", "connected");
+  if (pending) { $("#url").value = pending; pending = null; analyze(false); }
+  poll();
+  if (!timer) timer = setInterval(poll, 500);
+}
+
+function lockOut(msg) {
+  clearInterval(timer); timer = null;
+  $("#app").hidden = true;
+  $("#gate").hidden = false;
+  $("#lock").hidden = true; $("#forget").hidden = true;
+  $("#forgetsaved").hidden = !stored();
+  gateHint(msg, msg ? "err" : "");
+  led("", "locked");
+  $("#tok").focus();
+}
+
+$("#gateform").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const t = $("#tok").value.trim();
+  if (!t) return gateHint("Paste the token first.", "err");
+  $("#unlock").disabled = true;
+  gateHint("Checking…");
+  let h = null, dead = false;
+  try { h = await verify(t); } catch { dead = true; }
+  $("#unlock").disabled = false;
+  if (dead) return gateHint("The daemon is not answering. Is it still running?", "err");
+  if (!h) return gateHint("That token was not accepted.", "err");
+  TOKEN = t; store(t);
+  $("#tok").value = "";
+  gateHint("");
+  enter(h, true);
+});
+
+function forget() { TOKEN = ""; store(""); lockOut("Token cleared from this device."); }
+$("#forgetsaved").addEventListener("click", forget);
+$("#forget").addEventListener("click", forget);
+// the lock chip is the way back out, but one stray click must not sign you out
+$("#lock").addEventListener("click", (e) => {
+  e.stopPropagation();
+  $("#forget").hidden = !$("#forget").hidden;
+});
+document.addEventListener("click", () => { $("#forget").hidden = true; });
 
 // ------------------------------------------------ intake
 $("#analyze").addEventListener("click", () => analyze(false));
@@ -242,12 +430,8 @@ $("#fastest").addEventListener("click", () => analyze(true));
 $("#url").addEventListener("keydown", (e) => e.key === "Enter" && analyze(false));
 $("#fclose").addEventListener("click", () => $("#formats").classList.remove("on"));
 $("#clear").addEventListener("click", async () => {
-  await fetch(API + "/jobs/clear-finished", { method: "POST" });
-  poll();
+  try { await post("/jobs/clear-finished"); poll(); } catch {}
 });
-
-const params = new URLSearchParams(location.search);
-if (params.get("add")) { $("#url").value = params.get("add"); analyze(false); }
 
 async function analyze(auto) {
   const url = $("#url").value.trim();
@@ -255,18 +439,12 @@ async function analyze(auto) {
   setHint("Reading available qualities…");
   $("#analyze").disabled = true;
   try {
-    const r = await fetch(API + "/probe", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url }),
-    });
+    const r = await post("/probe", { url });
     const d = await r.json();
     if (!r.ok) return setHint(d.detail || "That link could not be read.", "err");
 
     if (d.kind === "playlist") {
-      await fetch(API + "/download/batch", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(d.items.map((i) => ({ url: i.url, title: i.title }))),
-      });
+      await post("/download/batch", d.items.map((i) => ({ url: i.url, title: i.title })));
       $("#url").value = "";
       return setHint(`Queued ${d.count} videos from “${d.title}”.`, "ok");
     }
@@ -289,22 +467,26 @@ async function analyze(auto) {
       b.addEventListener("click", () => queue(fmts[+b.dataset.i])));
     $("#formats").classList.add("on");
     setHint(`${fmts.length} qualities available. Pick one.`);
-  } catch {
-    setHint("The daemon stopped responding. Check the terminal running start.bat.", "err");
+  } catch (e) {
+    // a 401 already swapped the page for the login card; don't blame the daemon
+    if (!e.auth) setHint("The daemon stopped responding. Check the terminal running start.bat.", "err");
   } finally {
     $("#analyze").disabled = false;
   }
 }
 
 async function queue(fmt) {
-  const r = await fetch(API + "/download", {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
+  let r;
+  try {
+    r = await post("/download", {
       url: probed.url, kind: probed.kind, title: probed.title,
       selector: fmt.selector === "direct" ? null : fmt.selector,
       audio_only: fmt.type === "audio",
-    }),
-  });
+    });
+  } catch (e) {
+    if (!e.auth) setHint("The daemon stopped responding.", "err");
+    return;
+  }
   const d = await r.json();
   if (!r.ok) return setHint(d.detail || "Could not start that download.", "err");
   $("#formats").classList.remove("on");
@@ -316,13 +498,13 @@ async function queue(fmt) {
 // ------------------------------------------------ queue
 async function poll() {
   try {
-    const r = await fetch(API + "/jobs");
+    const r = await api("/jobs");
     const d = await r.json();
     render(d.jobs || []);
     $("#dir").textContent = d.download_dir;
     led("up", "connected");
-  } catch {
-    led("down", "daemon offline");
+  } catch (e) {
+    if (!e.auth) led("down", "daemon offline");
   }
 }
 
@@ -363,7 +545,7 @@ function render(jobs) {
         <span class="sp">
           ${j.status === "running" ? `<button class="act" data-a="pause" data-id="${j.id}">Pause</button>` : ""}
           ${j.status === "paused" || j.status === "error" ? `<button class="act" data-a="resume" data-id="${j.id}">Resume</button>` : ""}
-          ${j.status === "done" ? `<button class="act" data-a="reveal" data-p="${esc(j.path || "")}">Show in folder</button>` : ""}
+          ${j.status === "done" && LOCAL ? `<button class="act" data-a="reveal" data-p="${esc(j.path || "")}">Show in folder</button>` : ""}
           <button class="act danger" data-a="remove" data-id="${j.id}">Remove</button>
         </span>
       </div>
@@ -372,19 +554,18 @@ function render(jobs) {
   }).join("");
 
   box.querySelectorAll("[data-a]").forEach((b) => b.addEventListener("click", async () => {
-    if (b.dataset.a === "reveal") {
-      await fetch(API + "/reveal", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: b.dataset.p }) });
-    } else {
-      await fetch(`${API}/jobs/${b.dataset.id}/${b.dataset.a}`, { method: "POST" });
-    }
-    poll();
+    try {
+      if (b.dataset.a === "reveal") await post("/reveal", { path: b.dataset.p });
+      else await post(`/jobs/${b.dataset.id}/${b.dataset.a}`);
+      poll();
+    } catch {}
   }));
 }
 
 // ------------------------------------------------ helpers
 function led(cls, txt) { $("#led").className = "led " + cls; $("#ledtxt").textContent = txt; }
 function setHint(t, cls) { const h = $("#hint"); h.textContent = t; h.className = "hint " + (cls || ""); }
+function gateHint(t, cls) { const h = $("#gatehint"); h.textContent = t || ""; h.className = "hint " + (cls || ""); }
 function bytes(n) { const u = ["B","KB","MB","GB","TB"]; let i = 0; n = n || 0;
   while (n >= 1024 && i < 4) { n /= 1024; i++; } return n.toFixed(i ? 1 : 0) + " " + u[i]; }
 function rate(n) { return n > 1 ? bytes(n) + "/s" : "—"; }
@@ -394,7 +575,7 @@ function clock(s) { s = Math.max(0, s | 0);
 function esc(s) { return String(s ?? "").replace(/[&<>"']/g, (c) =>
   ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c])); }
 
-poll(); setInterval(poll, 500);
+boot();   // polling only starts once we know we are allowed to ask
 </script>
 </body>
 </html>

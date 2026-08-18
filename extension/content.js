@@ -116,6 +116,7 @@
     .note b{ color:#171714; font-weight:600; }
     .err{ color:var(--fail); }
     .ok{ color:var(--ok); }
+    .warn{ color:var(--accent); }
     .title{
       padding:12px 15px; font-size:13px; font-weight:600; border-bottom:1px solid var(--soft);
       overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
@@ -205,13 +206,30 @@
   async function ping() {
     const r = await send({ type: "HEALTH" });
     const el = $("#status");
-    if (r?.error) {
+    if (r?.code === "AUTH") {
+      el.textContent = "needs a token";
+      el.className = "warn";
+    } else if (r?.error) {
       el.textContent = "daemon offline";
       el.className = "err";
     } else {
       el.textContent = "connected";
       el.className = "ok";
     }
+  }
+
+  // the daemon refuses for reasons the user can act on, so name the reason and
+  // the address instead of dumping whatever object came back
+  function problem(r) {
+    const where = `<b>${esc(hostOf(r.base))}</b>`;
+    if (r.code === "OFFLINE")
+      return `Can't reach the daemon at ${where}. Start it, or fix the address in the Upsurge Grab popup.`;
+    if (r.code === "AUTH")
+      return `The daemon at ${where} wants a token. Open Upsurge Grab in the toolbar and paste the
+              token it printed at startup.`;
+    if (r.code === "LOCAL")
+      return `That one only works on the machine running the daemon.`;
+    return esc(r.error || "The daemon didn't say why it refused.");
   }
 
   // ---------- sniffed media ----------
@@ -247,10 +265,7 @@
     bar.hidden = true;
 
     if (r?.error) {
-      body.innerHTML = `<div class="note err">${esc(
-        r.error === "OFFLINE"
-          ? "Can't reach the daemon. Start it with start.bat, then try again."
-          : r.error)}</div>`;
+      body.innerHTML = `<div class="note ${r.code === "AUTH" ? "warn" : "err"}">${problem(r)}</div>`;
       return;
     }
     if (r.kind === "playlist") {
@@ -287,7 +302,7 @@
       },
     });
     body.innerHTML = r?.error
-      ? `<div class="note err">${esc(r.error)}</div>`
+      ? `<div class="note ${r.code === "AUTH" ? "warn" : "err"}">${problem(r)}</div>`
       : `<div class="note ok">Queued <b>${esc(fmt.label)}</b>.
          <button class="link" id="d2">Open the queue ↗</button></div>`;
     const d2 = $("#d2");
@@ -318,6 +333,7 @@
     return n.toFixed(i ? 1 : 0) + " " + u[i];
   };
   const short = (u) => { try { const p = new URL(u); return p.hostname + p.pathname.slice(-34); } catch { return u.slice(0, 46); } };
+  const hostOf = (b) => { try { return new URL(b).host; } catch { return b || "the daemon"; } };
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 })();

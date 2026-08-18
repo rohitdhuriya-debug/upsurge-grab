@@ -12,7 +12,9 @@ from jobs import MANAGER
 
 @pytest.fixture
 def client():
-    with TestClient(main.app) as c:
+    # every test here speaks for the local dashboard or the extension, so the
+    # peer has to be loopback — that is what exempts them from the token
+    with TestClient(main.app, client=("127.0.0.1", 51234)) as c:
         yield c
 
 
@@ -63,14 +65,15 @@ def test_health_reports_what_it_found(client, monkeypatch):
 
 # ---------------------------------------------------------------- pairing
 
-def test_pair_is_refused_off_loopback(client):
-    assert client.post("/pair").status_code == 405
-    assert client.get("/pair").status_code == 403
+def test_pair_is_refused_off_loopback():
+    auth = {"X-Grab-Token": config.CFG["token"]}
+    with TestClient(main.app, client=("203.0.113.7", 40000)) as c:
+        assert c.post("/pair", headers=auth).status_code == 405
+        assert c.get("/pair", headers=auth).status_code == 403   # token is no key
 
 
-def test_pair_hands_the_token_to_loopback():
-    with TestClient(main.app, client=("127.0.0.1", 51234)) as c:
-        body = c.get("/pair").json()
+def test_pair_hands_the_token_to_loopback(client):
+    body = client.get("/pair").json()
     assert body["token"] == config.CFG["token"]
     assert body["download_dir"] == config.CFG["download_dir"]
 

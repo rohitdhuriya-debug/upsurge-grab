@@ -1,0 +1,50 @@
+# Hosted Upsurge Grab: one daemon, two named volumes, one published port.
+#
+#   docker compose up -d --build
+#   docker compose logs -f grab        # the daemon prints the dashboard link
+#
+# Mint a token before the first run — the daemon inside binds 0.0.0.0, which
+# forces token auth on, and this file refuses to start without one:
+#
+#   export GRAB_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
+#   # no python around? openssl works too:
+#   export GRAB_TOKEN="$(openssl rand -base64 24 | tr '+/' '-_' | tr -d '=')"
+#
+# Then open  http://<host>:8899/?token=$GRAB_TOKEN  once; the dashboard keeps
+# the token and strips it out of the address bar.
+
+services:
+  grab:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: upsurge-grab:latest
+    container_name: upsurge-grab
+    restart: unless-stopped
+
+    ports:
+      # host:container. A dev Mac already has the native daemon on 8899, so
+      # set GRAB_HOST_PORT=8900 when running this beside it.
+      - "${GRAB_HOST_PORT:-8899}:8899"
+
+    environment:
+      # the only secret here, and the only thing between this port and a
+      # stranger. :? means compose stops rather than let the daemon mint one
+      # nobody reads out of the logs.
+      GRAB_TOKEN: ${GRAB_TOKEN:?set GRAB_TOKEN first — see the header of this file}
+      # where the daemon keeps config.json and state.json, and where it writes
+      GRAB_HOME: /config
+      GRAB_DOWNLOAD_DIR: /downloads
+      GRAB_PORT: "8899"
+
+    volumes:
+      # finished files, and the .grab journals the resume logic needs to survive
+      # a container replacement mid-transfer
+      - downloads:/downloads
+      # config.json and state.json. Keeping this out of the image means a
+      # rebuild does not reset the queue.
+      - config:/config
+
+volumes:
+  downloads:
+  config:

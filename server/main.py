@@ -1,19 +1,21 @@
 """Upsurge Grab — local download daemon.
 
-Binds to loopback only. The browser extension and the dashboard both talk
-to this over plain HTTP on 127.0.0.1.
+Binds to loopback by default, but can be published through a tunnel, so every
+route past /health is behind the config token. The browser extension and the
+dashboard both talk to this over plain HTTP on 127.0.0.1.
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
-from urllib.parse import urlparse, unquote
+from urllib.parse import quote, urlparse, unquote
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -30,6 +32,72 @@ CFG = config.CFG
 UI_DIR = Path(__file__).parent.parent / "ui"
 
 app = FastAPI(title="Upsurge Grab", version="1.0")
+
+# ---------------------------------------------------------------- auth
+
+# open to anyone: liveness, and the dashboard shell that asks for the token.
+# Nothing here reports config, jobs or paths to an unauthenticated caller.
+PUBLIC_PATHS = {"/health", "/", "/favicon.ico", "/ui"}
+
+AUTH_FAIL_DELAY = 0.4        # flat toll on every rejection, so guessing costs
+
+
+def _presented_token(request: Request) -> str | None:
+    """Header first, query last: a ?token= URL lands in history, logs and
+    Referer, so it exists only to open the dashboard from a tunnel link once."""
+    auth = request.headers.get("authorization", "")
+    if auth[:7].lower() == "bearer ":
+        # an empty value is a client with nothing to say, not a carrier that
+        # answered — "Bearer" alone already falls through, so "Bearer " must too
+        if bearer := auth[7:].strip():
+            return bearer
+    header = request.headers.get("x-grab-token", "").strip()
+    if header:
+        return header
+    return (request.query_params.get("token") or "").strip() or None
+
+
+def _is_local(request: Request) -> bool:
+    """Loopback peer, and nothing saying a proxy relayed the request.
+
+    cloudflared runs on this same Mac, so a stranger's request arrives from
+    127.0.0.1 exactly like the user's own — the peer alone cannot separate them.
+    Forwarded headers are read only to take the loopback exemption away; they
+    can never hand one out, so a spoofed header buys an attacker nothing.
+    """
+    if any(h in request.headers for h in config.FORWARDED_HEADERS):
+        return False
+    return config.is_loopback(request.client.host if request.client else None)
+
+
+def _authorized(request: Request) -> bool:
+    if not config.token_required(CFG, _is_local(request)):
+        return True
+    return config.token_ok(CFG, _presented_token(request))
+
+
+def loopback_only(request: Request):
+    """For routes that act on the desktop itself. A valid token is not enough:
+    these have no business being reachable from the far end of a tunnel."""
+    if not _is_local(request):
+        raise HTTPException(403, "Loopback only")
+
+
+@app.middleware("http")
+async def token_gate(request: Request, call_next):
+    path = request.url.path
+    public = path in PUBLIC_PATHS or path.startswith("/ui/")
+    # preflight carries no Authorization header by design; CORS answers it
+    if public or request.method == "OPTIONS" or _authorized(request):
+        return await call_next(request)
+    await asyncio.sleep(AUTH_FAIL_DELAY)
+    return JSONResponse(status_code=401,
+                        headers={"WWW-Authenticate": "Bearer"},
+                        content={"detail": "Token required", "auth": "token"})
+
+
+# added last so it wraps the guard: a 401 still needs CORS headers or the
+# extension reads a network error instead of the reason it was refused
 app.add_middleware(
     CORSMiddleware,
     allow_origin_regex=r"^(chrome-extension|moz-extension)://.*|^https?://(127\.0\.0\.1|localhost)(:\d+)?$",
@@ -70,19 +138,23 @@ class ConfigIn(BaseModel):
 # ---------------------------------------------------------------- routes
 
 @app.get("/health")
-def health():
+def health(request: Request):
+    """The one route a stranger may call, so it stays a bare liveness probe
+    until the caller proves it may see the machine's paths and tools."""
+    if not _authorized(request):
+        return {"ok": True, "version": "1.0", "auth": "token"}
     ffmpeg = ytb.ffmpeg_path(CFG)
+    # "local" tells the dashboard whether the desktop-only routes are open to it,
+    # so a tunnelled page can hide a Reveal button that would only ever 403
     return {"ok": True, "version": "1.0", "download_dir": CFG["download_dir"],
             "ffmpeg": bool(ffmpeg), "ffmpeg_path": ffmpeg,
-            "js_runtime": ytb.active_js_runtime(CFG)}
+            "js_runtime": ytb.active_js_runtime(CFG), "local": _is_local(request)}
 
 
-@app.get("/pair")
-def pair(request: Request):
-    """Hands the token to anything already on loopback. The real boundary
-    here is the 127.0.0.1 bind, not the token."""
-    if request.client.host not in ("127.0.0.1", "::1", "localhost"):
-        raise HTTPException(403, "Loopback only")
+@app.get("/pair", dependencies=[Depends(loopback_only)])
+def pair():
+    """Hands the token to something already on this machine, so the extension
+    can pair itself without the user copying anything."""
     return {"token": CFG["token"], "download_dir": CFG["download_dir"]}
 
 
@@ -205,9 +277,10 @@ def clear_finished():
     return {"ok": True}
 
 
-@app.post("/reveal")
+@app.post("/reveal", dependencies=[Depends(loopback_only)])
 def reveal(body: dict):
-    """Open the containing folder in the OS file browser."""
+    """Open the containing folder in the OS file browser. Loopback only —
+    this pops a window on the user's desktop, wherever the caller is sitting."""
     p = Path(body.get("path", CFG["download_dir"]))
     folder = str(p.parent if p.is_file() else p)
     try:
@@ -222,14 +295,26 @@ def reveal(body: dict):
     return {"ok": True}
 
 
+# ffmpeg_location and js_runtimes are handed to yt-dlp as binaries to run;
+# download_dir is where bytes land. All three stay local-only.
+EXECUTABLE_KEYS = {"ffmpeg_location", "js_runtimes", "download_dir"}
+
+
 @app.get("/config")
 def get_config():
     return {k: v for k, v in CFG.items() if k != "token"}
 
 
 @app.post("/config")
-def set_config(body: ConfigIn):
-    for k, v in body.model_dump(exclude_none=True).items():
+def set_config(body: ConfigIn, request: Request):
+    wanted = body.model_dump(exclude_none=True)
+    # these three are executed or written to by the daemon, so a remote caller
+    # holding the token could turn a download manager into a shell
+    reach = sorted(set(wanted) & EXECUTABLE_KEYS)
+    if reach and not _is_local(request):
+        raise HTTPException(
+            403, f"{', '.join(reach)} can only be changed from this machine")
+    for k, v in wanted.items():
         CFG[k] = v
     config.save(CFG)
     Path(CFG["download_dir"]).mkdir(parents=True, exist_ok=True)
@@ -285,8 +370,23 @@ def _friendly(msg: str) -> str:
 
 
 def run():
-    print(f"  Upsurge Grab  →  http://{CFG['host']}:{CFG['port']}")
+    host, port, token = CFG["host"], CFG["port"], str(CFG.get("token") or "")
+    mode = config.auth_mode(CFG)
+    # binding wide with nothing to check would publish the whole API to the LAN
+    if not config.is_loopback(host) and not token.strip():
+        raise SystemExit(f"  ! refusing to start on {host}: config token is empty")
+
+    print(f"  Upsurge Grab  →  http://{host}:{port}", flush=True)
     print(f"  Saving to     →  {CFG['download_dir']}")
+    if mode is not False:
+        print(f"  Token         →  {token}")
+        print(f"  Dashboard     →  http://{host}:{port}/?token={quote(token, safe='')}")
+        print("                   same ?token=… opens it through the tunnel URL")
+        if mode == "auto":
+            print("                   (loopback is exempt; set require_token: true "
+                  "to ask even here)")
+    sys.stdout.flush()          # nohup pipes this to a file; block buffering
+                                # would hide the token until the daemon exits
     rt = ytb.active_js_runtime(CFG)
     print(f"  JS runtime    →  {rt or 'none — YouTube will fail with HTTP 403'}")
     if not ytb.ffmpeg_path(CFG):
@@ -294,7 +394,11 @@ def run():
               "    and mp3 extraction will fail. Install ffmpeg, or point\n"
               "    ffmpeg_location in config.json at a copy you already have.")
     print()
-    uvicorn.run(app, host=CFG["host"], port=CFG["port"], log_level="warning")
+    # proxy_headers would let uvicorn rewrite client.host from X-Forwarded-For,
+    # and cloudflared connects from 127.0.0.1 — a stranger could then claim to
+    # be loopback and walk straight into /reveal
+    uvicorn.run(app, host=host, port=port, proxy_headers=False,
+                log_level="warning")
 
 
 if __name__ == "__main__":

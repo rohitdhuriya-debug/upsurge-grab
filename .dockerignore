@@ -1,0 +1,56 @@
+# The image copies server/ and ui/ and nothing else. Everything below either
+# cannot work inside the container, would bust the build cache on every edit,
+# or is a secret that has no business in a layer.
+
+# virtualenvs hold mac-native binaries; the image builds its own wheels
+**/.venv
+**/venv
+**/env
+**/__pycache__
+**/*.py[cod]
+**/*.egg-info
+
+.git
+.gitignore
+.github
+
+# tests and their dev-only deps never run in the image
+server/tests
+server/.pytest_cache
+server/requirements-dev.txt
+
+# a Chrome MV3 extension cannot be served by the daemon, and it must keep
+# talking to 127.0.0.1 anyway — CORS allows no other origin
+extension
+
+**/node_modules
+
+# transfers in flight and the journals that resume them, plus anything a local
+# run left lying around
+*.grab
+*.part
+*.ytdl
+downloads
+UpsurgeGrab
+
+# a daemon home checked out in here carries a real token
+.upsurge-grab
+config.json
+state.json
+
+# host launchers, docs and editor cruft
+start.sh
+start.bat
+tunnel.sh
+update-ytdlp.sh
+update-ytdlp.bat
+Dockerfile
+docker-compose.yml
+.dockerignore
+*.md
+LICENSE
+.vscode
+.idea
+.claude
+.DS_Store
+Thumbs.db

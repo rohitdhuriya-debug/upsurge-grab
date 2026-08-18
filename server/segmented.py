@@ -354,9 +354,17 @@ def status_text(code: int, reason: str | None) -> str:
 def _filename_from(resp) -> str:
     cd = resp.headers.get("content-disposition", "")
     if "filename=" in cd:
-        name = cd.split("filename=")[-1].strip().strip('"; ')
+        name = _safe_component(cd.split("filename=")[-1].strip().strip('"; '))
         if name:
             return name
     from urllib.parse import urlparse, unquote
-    tail = unquote(urlparse(resp.url).path.rsplit("/", 1)[-1])
+    tail = _safe_component(unquote(urlparse(resp.url).path.rsplit("/", 1)[-1]))
     return tail or "download.bin"
+
+
+def _safe_component(name: str) -> str:
+    # this becomes a filename under download_dir, so a hostile server sending
+    # Content-Disposition: filename="../../../etc/x" must not climb out of it.
+    # drop every separator and control char, then any leading dots left of ".."
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(". ")
+    return name[:180]
