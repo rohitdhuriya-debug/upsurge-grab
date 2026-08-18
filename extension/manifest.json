@@ -7,8 +7,6 @@
     "webRequest",
     "storage",
     "tabs",
-    "scripting",
-    "downloads",
     "contextMenus"
   ],
   "host_permissions": [

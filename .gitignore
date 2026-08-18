@@ -22,6 +22,8 @@ UpsurgeGrab/
 # editors and OS cruft
 .vscode/
 .idea/
+# local agent settings, which carry absolute paths off this machine
+.claude/
 *.swp
 *~
 .DS_Store

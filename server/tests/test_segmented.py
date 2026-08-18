@@ -425,3 +425,79 @@ def test_filename_falls_back_when_the_url_has_no_tail():
     from types import SimpleNamespace
     resp = SimpleNamespace(headers={}, url="http://host/")
     assert segmented._filename_from(resp) == "download.bin"
+
+
+# ------------------------------------------------- drops partway through a body
+
+def test_a_ranged_drop_resumes_byte_exact(tmp_path, serve, no_backoff):
+    """A CDN dying mid-body is only a hiccup when the server honours Range:
+    the retry asks for the bytes it is missing and the file must match exactly."""
+    srv = serve.interrupting(payload=BIG, accept_ranges=True,
+                             cut_after=segmented.CHUNK_READ * 2, fail_times=2)
+    dl = engine(tmp_path, url=srv.url, connections=2)
+    dl.start()
+    join_workers(dl)
+
+    assert dl.complete
+    assert (tmp_path / "f.bin").read_bytes() == BIG      # not one byte doubled
+
+
+def test_a_drop_without_ranges_fails_instead_of_corrupting(tmp_path, serve, no_backoff):
+    """Without Range the retry replays from byte zero while the file cursor is
+    still mid-chunk, so the second copy lands on top of the first. Silent
+    corruption is worse than a failed job — this has to stop."""
+    srv = serve.interrupting(payload=BIG, accept_ranges=False,
+                             cut_after=segmented.CHUNK_READ * 2, fail_times=1)
+    dl = engine(tmp_path, url=srv.url)
+    dl.start()
+    join_workers(dl)
+
+    assert dl.failed and not dl.complete
+    assert "cannot resume" in dl.error
+    landed = segmented.CHUNK_READ * 2
+    written = (tmp_path / "f.bin").read_bytes()
+    assert written[:landed] == BIG[:landed]              # what arrived is genuine
+    assert written[landed:landed * 2] != BIG[:landed]    # no second copy behind it
+
+
+def test_a_short_body_is_counted_not_spun_on(tmp_path, serve, no_backoff):
+    """The body ends early without raising, so nothing in the except branch runs.
+    That is the path that used to retry forever without counting an attempt."""
+    srv = serve.short(payload=BIG, short_by=2048)
+    dl = engine(tmp_path, url=srv.url, connections=1)
+    dl.start()
+    join_workers(dl)
+
+    assert dl.failed
+    assert "Gave up after" in dl.error
+    gets = [c for c, _ in srv.log if c == "GET"]
+    assert len(gets) <= segmented.MAX_RETRIES + 3        # bounded, not a hot loop
+
+
+def test_a_valid_but_empty_response_cannot_spin_forever(tmp_path, serve, no_backoff):
+    """A 206 with Content-Length: 0 is well formed, so nothing raises and the
+    read loop simply ends with the chunk untouched. Only counting attempts in
+    the exception handler leaves this retrying at full speed, forever."""
+    srv = serve.empty(payload=BIG)
+    dl = engine(tmp_path, url=srv.url, connections=1)
+    dl.start()
+    join_workers(dl, timeout=20)
+
+    assert dl.failed
+    assert "Gave up after" in dl.error
+    gets = [c for c, _ in srv.log if c == "GET"]
+    assert len(gets) <= segmented.MAX_RETRIES + 3
+
+
+@pytest.mark.parametrize("raw,expect", [
+    ("HTTPSConnectionPool(host='nosuch.example', port=443): Max retries exceeded "
+     "(Caused by NameResolutionError(...nodename nor servname provided...))",
+     "Could not find nosuch.example"),
+    ("HTTPConnectionPool(host='127.0.0.1', port=9): NewConnectionError(...)",
+     "127.0.0.1 refused the connection"),
+    ("HTTPSConnectionPool(host='slow.example', port=443): Read timed out.",
+     "slow.example stopped responding"),
+])
+def test_transport_errors_read_like_english(raw, expect):
+    """A dead hostname used to reach the queue as a urllib3 repr."""
+    assert segmented.transport_text(Exception(raw)).startswith(expect)

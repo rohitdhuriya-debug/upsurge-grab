@@ -8,6 +8,7 @@ across a daemon restart.
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from dataclasses import dataclass, asdict
@@ -24,6 +25,15 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 
 class TransferError(Exception):
     """The server refused the transfer — a verdict, not a hiccup to retry."""
+
+
+@dataclass
+class _Retry:
+    """Per-chunk retry budget. `mark` is the byte count at the last failure, so
+    a chunk that keeps moving keeps earning fresh attempts."""
+    attempts: int = 0
+    backoff: int = 1
+    mark: int = -1
 
 
 @dataclass
@@ -185,11 +195,11 @@ class SegmentedDownload:
 
     def _worker(self, idx: int):
         ch = self.chunks[idx]
-        backoff, attempts, mark = 1, 0, -1
+        state = _Retry()
         while not self._stop.is_set() and not ch.complete:
             try:
                 hdrs = dict(self.headers)
-                if self.resumable and self.total:
+                if self._can_resume:
                     hdrs["Range"] = f"bytes={ch.start + ch.pos}-{ch.end}"
                 with requests.get(self.url, headers=hdrs, stream=True, timeout=30) as r:
                     r.raise_for_status()
@@ -210,7 +220,11 @@ class SegmentedDownload:
                 if not self.total:      # unknown length, single stream ends here
                     ch.end = ch.pos - 1
                     return
-                backoff = 1
+                # the body ended before the chunk did. No exception was raised,
+                # so this path has to be counted too or it spins as a hot loop.
+                if self._retry_or_fail(ch, state, "server closed the connection "
+                                                  "before the chunk was complete"):
+                    return
             except requests.RequestException as e:
                 if self._stop.is_set():
                     return
@@ -220,20 +234,33 @@ class SegmentedDownload:
                 if code and 400 <= code < 500 and code not in RETRY_STATUS:
                     self._fail(status_text(code, e.response.reason))
                     return
-                if not self.total and ch.pos:
-                    # no Range to resume from, so a retry would append a second
-                    # copy of what we already wrote
-                    self._fail(f"Connection dropped mid-stream and cannot resume: {e}")
+                if self._retry_or_fail(ch, state, transport_text(e)):
                     return
-                if ch.pos > mark:               # progress since the last failure
-                    attempts, backoff = 0, 1
-                mark, attempts = ch.pos, attempts + 1
-                if attempts > MAX_RETRIES:
-                    self._fail(f"Gave up after {MAX_RETRIES} retries: {e}")
-                    return
-                self.error = str(e)
-                time.sleep(min(backoff, 15))
-                backoff *= 2
+
+    @property
+    def _can_resume(self) -> bool:
+        """Whether a retry can ask for the bytes it is missing. Without a range
+        the server replays from zero while the file cursor sits mid-chunk."""
+        return bool(self.resumable and self.total)
+
+    def _retry_or_fail(self, ch, state, reason: str) -> bool:
+        """True when the worker must stop — either because resuming would
+        corrupt the file, or because the retry budget is spent."""
+        if ch.pos and not self._can_resume:
+            # already wrote bytes and cannot ask for the rest: a retry would
+            # write a second copy over the first
+            self._fail(f"Connection dropped and this server cannot resume: {reason}")
+            return True
+        if ch.pos > state.mark:             # progress since the last failure
+            state.attempts, state.backoff = 0, 1
+        state.mark, state.attempts = ch.pos, state.attempts + 1
+        if state.attempts > MAX_RETRIES:
+            self._fail(f"Gave up after {MAX_RETRIES} retries: {reason}")
+            return True
+        self.error = reason
+        time.sleep(min(state.backoff, 15))
+        state.backoff *= 2
+        return False
 
     def _throttle(self):
         if not self.speed_limit:
@@ -295,6 +322,23 @@ class SegmentedDownload:
         if delete:
             self.dest.unlink(missing_ok=True)
             self.journal.unlink(missing_ok=True)
+
+
+def transport_text(exc) -> str:
+    """requests wraps urllib3 wraps socket, and the readable part is at the
+    bottom. Pull out the host and say what actually went wrong."""
+    msg = str(exc)
+    host = (re.search(r"host='([^']+)'", msg) or [None, ""])[1] or "that host"
+    if re.search(r"NameResolution|nodename nor servname|Name or service not known"
+                 r"|getaddrinfo failed", msg):
+        return f"Could not find {host} — check the address"
+    if "Connection refused" in msg or "NewConnectionError" in msg:
+        return f"{host} refused the connection"
+    if re.search(r"timed out|ReadTimeout|ConnectTimeout", msg):
+        return f"{host} stopped responding"
+    if "SSL" in msg or "CERTIFICATE_VERIFY_FAILED" in msg:
+        return f"The security certificate for {host} could not be verified"
+    return msg.split("\n")[0][:200]
 
 
 def status_text(code: int, reason: str | None) -> str:

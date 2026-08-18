@@ -157,6 +157,9 @@ def _probe_direct(url: str, headers: dict | None):
 @app.post("/download")
 def download(body: DownloadIn):
     url = body.url.strip()
+    # /probe has always checked this; the guard belongs on both doors, not one
+    if not url.startswith(("http://", "https://")):
+        raise HTTPException(400, "Needs an http or https URL")
     kind = body.kind or ("direct" if (ytb.looks_like_direct_file(url)
                                       and not _is_known_site(url)) else "stream")
     filename = body.filename
@@ -184,7 +187,7 @@ def list_jobs():
 
 @app.post("/jobs/{jid}/{action}")
 def job_action(jid: str, action: str):
-    if not MANAGER.get(jid) and action != "clear":
+    if not MANAGER.get(jid):
         raise HTTPException(404, "No such job")
     match action:
         case "pause":   MANAGER.pause(jid)

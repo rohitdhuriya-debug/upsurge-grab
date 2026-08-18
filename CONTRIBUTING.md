@@ -9,6 +9,7 @@ server/
   jobs.py           queue, scheduler, job lifecycle
   segmented.py      multi-connection range downloader for direct files
   ytdlp_bridge.py   yt-dlp: listing formats, pulling streams
+  requirements.txt  runtime deps; requirements-dev.txt adds pytest and httpx
   tests/            pytest; conftest.py holds the loopback fixtures
 ui/index.html       the dashboard — one file, no build step
 extension/          Chrome MV3 extension — loaded unpacked, no build step
@@ -38,8 +39,9 @@ echo '{"port": 8900}' > /tmp/grab-dev/config.json
 GRAB_HOME=/tmp/grab-dev server/.venv/bin/python server/main.py
 ```
 
-`GRAB_HOME` moves `config.json`, `state.json` and the token; `download_dir` in
-that config moves the files. Nothing leaks into your real setup.
+`GRAB_HOME` moves `config.json` and the token, so your real settings and the
+running daemon are left alone. It does not move the downloads — those still go
+to `~/Downloads/UpsurgeGrab` until you set `download_dir` in that same config.
 
 ## Running the tests
 
@@ -47,17 +49,28 @@ that config moves the files. Nothing leaks into your real setup.
 cd server && .venv/bin/python -m pytest -q
 ```
 
-Test dependencies are separate from the runtime ones. Install them once:
+Test dependencies are separate from the runtime ones. Install them once, from
+the same `server/` directory:
 
 ```bash
-server/.venv/bin/python -m pip install -r server/requirements-dev.txt
+.venv/bin/python -m pip install -r requirements-dev.txt
 ```
 
+CI runs the same suite on Python 3.10, 3.11 and 3.12 across Linux and macOS, so
+keep new code inside 3.10.
+
 Tests stay offline. `tests/conftest.py` redirects `GRAB_HOME` to a temp
-directory at import time — before the daemon modules read it — and gives you
-throwaway loopback servers on ephemeral ports: `serve.file()` for a real ranged
-file, `serve.status(403)` for an error page that still carries a
-`Content-Length`, `serve.dropper()` for a connection that hangs up mid-answer.
+directory at import time — before the daemon modules read it — and the `serve`
+fixture gives you throwaway loopback servers on ephemeral ports:
+
+| Fixture | Serves |
+|---|---|
+| `serve.file()` | a real ranged file; takes `accept_ranges`, `announce_length`, `slow` |
+| `serve.status(403)` | an error page that still carries a `Content-Length` |
+| `serve.flaky(500)` | probes fine, then fails every range request |
+| `serve.truncating()` | an unknown-length body cut off mid-stream |
+| `serve.dropper()` | accepts the connection, then hangs up without answering |
+
 Anything new should reuse those rather than reach the network.
 
 ## Code style

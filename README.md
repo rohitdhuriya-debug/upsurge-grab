@@ -27,19 +27,26 @@ Two engines, picked automatically:
 | Direct file (`.mp4`, `.zip`, anything with a size) | `segmented.py` | Splits the file into 8 byte ranges, writes them into one pre-allocated sparse file — no merge pass. Falls back to a single connection when the server won't serve ranges, or the file is under 2 MB |
 | A page with a player (HLS `.m3u8`, DASH `.mpd`) | yt-dlp | 8 fragment workers, then ffmpeg muxes the chosen video track with the best audio |
 
-The daemon binds to `127.0.0.1` only. Nothing listens on an external interface.
+The daemon binds to `127.0.0.1`, so nothing is reachable from outside the
+machine. That bind is the whole security boundary: no route asks for
+credentials, and `POST /config` can point `download_dir` anywhere you can
+write. `host` in the config can change the bind; don't — putting this on a LAN
+address or behind a tunnel hands anyone who finds it a file writer on your
+machine.
 
 ---
 
 ## Requirements
 
-Three things. The daemon prints which of the last two it found at startup.
+Three things. At startup the daemon names the JS runtime it found, and warns
+when ffmpeg is missing. `GET /health` reports both.
 
 **Python 3.10 or newer.** The server uses `match` statements and `X | Y`
 annotations that pydantic evaluates at runtime. macOS ships 3.9, which will not
-run it — `start.sh` scans for `python3.13` through `python3.10`, and falls back
-to building the venv with [uv](https://docs.astral.sh/uv/) if you have it and no
-suitable interpreter is installed.
+run it — `start.sh` scans `python3.13` down to `python3.10`, then plain
+`python3` and `python`, taking the first that reports 3.10 or newer. If none
+does, it builds the venv with [uv](https://docs.astral.sh/uv/) when you have it,
+and otherwise stops and tells you to install a newer Python.
 
 **ffmpeg.** yt-dlp downloads video and audio as separate tracks for most
 quality levels above 360p; ffmpeg is what merges them into one file. It is also
@@ -49,8 +56,10 @@ still works.
 **deno.** yt-dlp has to run YouTube's player JavaScript to solve the signature
 that authorises the media URL, and it needs a JavaScript runtime to do that.
 With none installed, YouTube downloads fail with **HTTP 403**. deno is the
-runtime yt-dlp prefers; node, bun and quickjs are also detected and offered to
-yt-dlp, but deno is the one to install if you are installing anything.
+runtime yt-dlp prefers, and it is the one to install if you are installing
+anything. node (22 or newer), quickjs and bun are also detected and offered to
+yt-dlp, in that order of preference after deno — if you already have a current
+node, YouTube will work without installing anything else.
 
 ### macOS
 
@@ -79,10 +88,13 @@ or with Chocolatey:
 choco install python ffmpeg deno
 ```
 
-Check that all three landed on PATH:
+Check that all three landed on PATH — one command at a time, and `python`
+rather than `python3` on Windows:
 
 ```
-python3 --version    ffmpeg -version    deno --version
+python3 --version
+ffmpeg -version
+deno --version
 ```
 
 ---
@@ -181,8 +193,10 @@ them in `config.json` and restart. Changing `port` also means editing
 `const DAEMON` at the top of `extension/background.js` and reloading the
 extension, which reads the port from that constant rather than from the daemon.
 
-A `token` is generated into `config.json` on first run. `GET /config` never
-returns it.
+A `token` is generated into `config.json` on first run and handed out by
+`GET /pair`; `GET /config` never returns it. It is not an authenticator — no
+route checks it today, so treat every endpoint as reachable by anything running
+on this machine.
 
 Curl example:
 
@@ -223,12 +237,15 @@ curl -X POST http://127.0.0.1:8899/download/batch \
 
 ## Resume
 
+The queue itself lives in memory. Restarting the daemon empties it — the rows
+are gone, but the bytes on disk are not, and that is what resume works from.
+
 Direct downloads journal their chunk offsets to a `.grab` file next to the
 target, and delete it once the file is whole. Kill the daemon mid-transfer,
 start it again, re-add the same URL — it picks up from the recorded offsets
-instead of starting over, as long as the file still reports the same total size.
-Servers that refuse range requests can't be resumed at all; those download on a
-single connection and start over.
+instead of starting over, as long as the file still reports the same total size
+and still has the same name. Servers that refuse range requests can't be resumed
+at all; those download on a single connection and start over.
 
 yt-dlp jobs resume from their own `.part` files, which is why **Pause** on a
 stream job stops and restarts rather than truly suspending the socket.
@@ -242,10 +259,11 @@ cd server && .venv/bin/python -m pytest -q
 ```
 
 The venv is the one `start.sh` built. Test dependencies are not installed with
-the runtime ones, so if that reports no module named pytest:
+the runtime ones, so if that reports no module named pytest, install them from
+the same `server/` directory and run it again:
 
 ```bash
-server/.venv/bin/python -m pip install -r server/requirements-dev.txt
+.venv/bin/python -m pip install -r requirements-dev.txt
 ```
 
 The tests don't touch the network or your real config — `tests/conftest.py`

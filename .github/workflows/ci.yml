@@ -16,6 +16,8 @@ jobs:
   server:
     name: server (py${{ matrix.python-version }}, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # the suite finishes in well under a minute; a job past this is wedged, not slow
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -45,6 +47,7 @@ jobs:
   extension:
     name: extension
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
 
@@ -68,6 +71,7 @@ jobs:
   compile:
     name: compile (py3.10 floor)
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
 

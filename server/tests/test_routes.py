@@ -373,6 +373,53 @@ def test_known_site(url, known):
     assert main._is_known_site(url) is known
 
 
+# ---------------------------------------------------------------- reveal
+
+def opened(monkeypatch):
+    """Catch the file-browser launch instead of popping a real window open."""
+    calls = []
+    monkeypatch.setattr(main.subprocess, "Popen", lambda argv, *a, **kw: calls.append(argv))
+    return calls
+
+
+def test_reveal_opens_the_containing_folder(client, monkeypatch, tmp_path):
+    calls = opened(monkeypatch)
+    monkeypatch.setattr(main.sys, "platform", "darwin")
+    clip = tmp_path / "clip.mp4"
+    clip.write_bytes(b"x")
+
+    assert client.post("/reveal", json={"path": str(clip)}).json() == {"ok": True}
+    assert calls == [["open", str(tmp_path)]]      # the folder, not the file
+
+
+def test_reveal_of_a_directory_opens_it_directly(client, monkeypatch, tmp_path):
+    calls = opened(monkeypatch)
+    monkeypatch.setattr(main.sys, "platform", "linux")
+
+    client.post("/reveal", json={"path": str(tmp_path)})
+    assert calls == [["xdg-open", str(tmp_path)]]
+
+
+def test_reveal_defaults_to_the_download_dir(client, monkeypatch):
+    calls = opened(monkeypatch)
+    monkeypatch.setattr(main.sys, "platform", "darwin")
+
+    client.post("/reveal", json={})
+    assert calls == [["open", config.CFG["download_dir"]]]
+
+
+def test_reveal_reports_a_failure(client, monkeypatch, tmp_path):
+    def boom(*a, **kw):
+        raise OSError("no file browser here")
+
+    monkeypatch.setattr(main.subprocess, "Popen", boom)
+    monkeypatch.setattr(main.sys, "platform", "linux")
+    r = client.post("/reveal", json={"path": str(tmp_path)})
+
+    assert r.status_code == 500
+    assert "no file browser here" in r.json()["detail"]
+
+
 def test_index_serves_the_dashboard(client):
     r = client.get("/")
     assert r.status_code == 200
@@ -386,3 +433,15 @@ def test_transfer_error_reaches_the_client_as_text(client, serve, monkeypatch):
     assert r.status_code == 502
     assert isinstance(r.json()["detail"], str)
     assert issubclass(segmented.TransferError, Exception)
+
+
+def test_download_rejects_a_non_http_scheme(client):
+    r = client.post("/download", json={"url": "file:///etc/passwd.zip"})
+    assert r.status_code == 400
+    assert "http" in r.json()["detail"].lower()
+
+
+def test_every_action_on_an_unknown_job_is_a_404(client):
+    # "clear" used to slip past the guard and answer 400 instead
+    for action in ("pause", "resume", "cancel", "remove", "delete", "clear"):
+        assert client.post(f"/jobs/nope/{action}").status_code == 404, action

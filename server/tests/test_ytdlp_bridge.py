@@ -1,5 +1,8 @@
 """Format normalising and runtime detection. Nothing here calls yt-dlp itself."""
+from pathlib import Path
+
 import pytest
+from yt_dlp.utils import DownloadError
 
 import ytdlp_bridge as ytb
 
@@ -306,3 +309,205 @@ def test_explain_keeps_the_first_line_only(monkeypatch):
 ])
 def test_worth_retrying_with_another_player_client(msg, worth):
     assert ytb._worth_retrying(msg) is worth
+
+
+# ---------------------------------------------------------------- probe shape
+
+def stub_extractor(monkeypatch, info):
+    """Stand in for YoutubeDL so probe() can be checked without an extractor."""
+    seen = {}
+
+    class FakeYDL:
+        def __init__(self, opts):
+            seen["opts"] = opts
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def extract_info(self, url, download=False):
+            seen["url"], seen["download"] = url, download
+            return info
+
+    monkeypatch.setattr(ytb, "YoutubeDL", FakeYDL)
+    return seen
+
+
+def test_probe_normalises_a_video_page(monkeypatch):
+    seen = stub_extractor(monkeypatch, {
+        **INFO, "duration": 212, "thumbnail": "http://img/1.jpg",
+        "extractor_key": "Youtube", "webpage_url": "https://youtu.be/abc"})
+
+    out = ytb.probe("https://www.youtube.com/watch?v=abc", {})
+
+    assert out["kind"] == "stream"
+    assert (out["title"], out["duration"]) == ("Demo", 212)
+    assert out["extractor"] == "Youtube"
+    assert out["webpage_url"] == "https://youtu.be/abc"
+    assert [f["selector"] for f in out["formats"]] == [
+        "271+251", "137+251", "248+251", "18", "251", "140", "250"]
+    assert seen["download"] is False
+    assert seen["opts"]["skip_download"] is True
+
+
+def test_probe_falls_back_to_the_requested_url(monkeypatch):
+    stub_extractor(monkeypatch, {"formats": []})
+    out = ytb.probe("https://example.com/v/1", {})
+    assert out["webpage_url"] == "https://example.com/v/1"
+    assert out["title"] == "video"
+
+
+def test_probe_of_a_playlist(monkeypatch):
+    stub_extractor(monkeypatch, {
+        "_type": "playlist", "title": "Mix",
+        "entries": [{"webpage_url": "https://x/1", "title": "One"},
+                    None,                       # yt-dlp emits these for dead rows
+                    {"url": "https://x/2", "title": "Two"}]})
+
+    out = ytb.probe("https://x/list", {})
+
+    assert out["kind"] == "playlist"
+    assert out["count"] == 2                    # the empty row is dropped
+    assert out["items"] == [{"url": "https://x/1", "title": "One"},
+                            {"url": "https://x/2", "title": "Two"}]
+
+
+def test_probe_caps_a_huge_playlist(monkeypatch):
+    stub_extractor(monkeypatch, {
+        "_type": "playlist",
+        "entries": [{"url": f"https://x/{i}", "title": str(i)} for i in range(500)]})
+
+    out = ytb.probe("https://x/list", {})
+    assert out["count"] == 500                  # counted in full
+    assert len(out["items"]) == 200             # but only 200 are sent over
+    assert out["title"] == "Playlist"
+
+
+# ---------------------------------------------------------------- download plans
+
+def stub_pass(monkeypatch, *results):
+    """Replay `results` one per attempt; an exception instance is raised."""
+    plans, queue = [], list(results)
+
+    def one_pass(url, opts, cfg):
+        plans.append(opts)
+        out = queue.pop(0) if queue else results[-1]
+        if isinstance(out, Exception):
+            raise out
+        return out
+
+    monkeypatch.setattr(ytb, "_one_pass", one_pass)
+    return plans
+
+
+def test_download_builds_the_opts_yt_dlp_needs(monkeypatch, tmp_path):
+    which_map(monkeypatch, {})
+    plans = stub_pass(monkeypatch, "/out/clip.mp4")
+    hook = object()
+
+    path = ytb.download("https://example.com/v/1", "137+251", str(tmp_path),
+                        {"fragment_workers": 4, "speed_limit_kbps": 500},
+                        hook, filename="clip.mp4")
+
+    assert path == "/out/clip.mp4"
+    opts = plans[0]
+    assert opts["outtmpl"] == str(tmp_path / "clip.mp4")
+    assert opts["format"] == "137+251"
+    assert opts["merge_output_format"] == "mp4"
+    assert opts["concurrent_fragment_downloads"] == 4
+    assert opts["ratelimit"] == 500 * 1024
+    assert opts["continuedl"] is True
+    assert opts["progress_hooks"] == [hook] and opts["postprocessor_hooks"] == [hook]
+    assert "Chrome" in opts["http_headers"]["User-Agent"]
+    assert "postprocessors" not in opts
+    assert "extractor_args" not in opts          # first pass asks for no client
+
+
+def test_download_without_a_selector_or_filename(monkeypatch, tmp_path):
+    which_map(monkeypatch, {})
+    plans = stub_pass(monkeypatch, "/out/x.mp4")
+
+    ytb.download("https://example.com/v/1", None, str(tmp_path), {}, lambda d: None)
+
+    assert plans[0]["format"] == "bv*+ba/b"
+    assert Path(plans[0]["outtmpl"]).name == "%(title).180B [%(id)s].%(ext)s"
+    assert "ratelimit" not in plans[0]
+
+
+def test_download_audio_only_asks_for_the_mp3_postprocessor(monkeypatch, tmp_path):
+    which_map(monkeypatch, {})
+    plans = stub_pass(monkeypatch, "/out/x.mp3")
+
+    ytb.download("https://example.com/v/1", "140", str(tmp_path), {},
+                 lambda d: None, audio_only=True)
+
+    assert plans[0]["postprocessors"] == [{
+        "key": "FFmpegExtractAudio", "preferredcodec": "mp3",
+        "preferredquality": "192"}]
+
+
+def test_a_non_youtube_failure_is_not_retried(monkeypatch, tmp_path):
+    which_map(monkeypatch, {})
+    plans = stub_pass(monkeypatch, DownloadError("HTTP Error 403: Forbidden"))
+
+    with pytest.raises(DownloadError):
+        ytb.download("https://example.com/v/1", "best", str(tmp_path), {},
+                     lambda d: None)
+
+    assert len(plans) == 1                       # no other player client to try
+
+
+def test_a_youtube_403_walks_the_fallback_clients(monkeypatch, tmp_path):
+    which_map(monkeypatch, {})
+    plans = stub_pass(monkeypatch,
+                      DownloadError("HTTP Error 403: Forbidden"),
+                      "/out/clip.mp4")
+    notes = []
+
+    path = ytb.download("https://www.youtube.com/watch?v=abc", "137+251",
+                        str(tmp_path), {}, lambda d: None, note=notes.append)
+
+    assert path == "/out/clip.mp4"
+    assert len(plans) == 2
+    assert plans[1]["extractor_args"] == {
+        "youtube": {"player_client": list(ytb.FALLBACK_CLIENTS)}}
+    assert plans[1]["format"] == "137+251"       # same quality, different client
+    assert notes == ["retrying via the android player"]
+
+
+def test_the_last_youtube_plan_drops_the_exact_format(monkeypatch, tmp_path):
+    which_map(monkeypatch, {})
+    err = DownloadError("ERROR: Requested format is not available")
+    plans = stub_pass(monkeypatch, err, err, err)
+
+    with pytest.raises(DownloadError):
+        ytb.download("https://youtu.be/abc", "137+251", str(tmp_path), {},
+                     lambda d: None)
+
+    assert len(plans) == 3                       # tried, then gave up
+    assert plans[2]["format"] == "bv*+ba/b"      # whatever that client can serve
+    assert plans[2]["extractor_args"] == {"youtube": {"player_client": ["android"]}}
+
+
+def test_drm_is_never_retried_even_on_youtube(monkeypatch, tmp_path):
+    which_map(monkeypatch, {})
+    plans = stub_pass(monkeypatch, DownloadError("This video is DRM protected"))
+
+    with pytest.raises(DownloadError):
+        ytb.download("https://youtu.be/abc", "best", str(tmp_path), {},
+                     lambda d: None)
+
+    assert len(plans) == 1
+
+
+def test_a_cancel_aborts_without_trying_another_client(monkeypatch, tmp_path):
+    which_map(monkeypatch, {})
+    plans = stub_pass(monkeypatch, ytb.Cancelled())
+
+    with pytest.raises(ytb.Cancelled):
+        ytb.download("https://youtu.be/abc", "best", str(tmp_path), {},
+                     lambda d: None)
+
+    assert len(plans) == 1

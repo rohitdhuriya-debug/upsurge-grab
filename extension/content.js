@@ -223,8 +223,8 @@
       `<div class="title">Caught on this page — ${items.length}</div><div class="list">` +
       items.map((i, n) => `
         <button class="item" data-catch="${n}">
-          <span class="q">${i.kind === "manifest" ? "Stream" : i.ext.toUpperCase()}</span>
-          <span class="meta">${short(i.url)}</span>
+          <span class="q">${esc(i.kind === "manifest" ? "Stream" : i.ext.toUpperCase())}</span>
+          <span class="meta">${esc(short(i.url))}</span>
           <span class="sz">${i.size ? bytes(i.size) : "—"}</span>
         </button>`).join("") + "</div>";
     body.querySelectorAll("[data-catch]").forEach((b) =>
@@ -266,7 +266,7 @@
       fmts.map((f, n) => `
         <button class="item" data-fmt="${n}">
           <span class="q">${esc(f.label)}</span>
-          <span class="meta">${[f.ext, f.vcodec, f.acodec].filter(Boolean).join(" · ")}</span>
+          <span class="meta">${esc([f.ext, f.vcodec, f.acodec].filter(Boolean).join(" · "))}</span>
           ${f.tbr ? `<span class="tag">${f.tbr}k</span>` : ""}
           <span class="sz">${f.filesize ? bytes(f.filesize) : "—"}</span>
         </button>`).join("") + "</div>";
