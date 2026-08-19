@@ -19,6 +19,13 @@ UpsurgeGrab/
 /config.json
 /state.json
 
+# Shorts tool: SQLite is its source of truth for resume, and Shorts/ is where
+# the videos land — both are local state, neither belongs in the repo
+shorts/upsurge_grab_yt.db
+shorts/upsurge_grab_yt.db-journal
+shorts/upsurge_grab_yt.db-wal
+shorts/Shorts/
+
 # editors and OS cruft
 .vscode/
 .idea/
